@@ -282,9 +282,42 @@ const PLAYER_SPRITES = {
   girl: { wizard: '🧙‍♀️', boat: '🚣‍♀️', climb: '🧗‍♀️' },
 };
 
+const PLAYER_WIZARD_IMAGE_PATHS = {
+  boy: 'assets/boy-wizard.png',
+  girl: 'assets/girl-wizard.png',
+};
+
+const PLAYER_WIZARD_BACK_IMAGE_PATHS = {
+  boy: 'assets/boy-wizard-back.png',
+  girl: 'assets/girl-wizard-back.png',
+};
+
+function loadPlayerWizardImages(paths) {
+  const images = {};
+  Object.entries(paths).forEach(([key, path]) => {
+    const img = new Image();
+    img.onload = () => {
+      if (!screens.overworld.classList.contains('hidden')) drawOverworld();
+    };
+    img.src = path;
+    images[key] = img;
+  });
+  return images;
+}
+
+const playerWizardImages = loadPlayerWizardImages(PLAYER_WIZARD_IMAGE_PATHS);
+const playerWizardBackImages = loadPlayerWizardImages(PLAYER_WIZARD_BACK_IMAGE_PATHS);
+
+const WALK_BOB_DURATION_MS = 260;
+const WATER_BOB_PERIOD_MS = 900;
+const MOUNTAIN_CLIMB_PERIOD_MS = 700;
+let lastPlayerStepTime = 0;
+
 let gameState = {
   mode: null,
   playerCharacter: 'boy',
+  playerName: '',
+  playerFacing: 'down',
   playerLevel: 1,
   playerAttack: 5,
   playerHealth: PLAYER_MAX_HEALTH,
@@ -338,6 +371,7 @@ function getTransientGameStateDefaults() {
     zoneTitleActive: false,
     kalaarDialogActive: false,
     battleStarMovesOpen: false,
+    playerFacing: 'down',
   };
 }
 
@@ -345,6 +379,7 @@ function collectPersistedGameState() {
   return {
     mode: gameState.mode,
     playerCharacter: gameState.playerCharacter,
+    playerName: gameState.playerName ?? '',
     playerLevel: gameState.playerLevel,
     playerAttack: gameState.playerAttack,
     playerHealth: gameState.playerHealth,
@@ -446,6 +481,7 @@ function sanitizeLoadedGameState(saved, mode) {
     ...getTransientGameStateDefaults(),
     mode,
     playerCharacter: saved.playerCharacter === 'girl' ? 'girl' : 'boy',
+    playerName: typeof saved.playerName === 'string' ? saved.playerName.slice(0, 16) : '',
     playerLevel,
     playerAttack: Number.isFinite(saved.playerAttack) ? saved.playerAttack : 4 + playerLevel,
     playerHealth,
@@ -491,6 +527,7 @@ function createFreshGameState(mode, character) {
   return {
     mode,
     playerCharacter: character,
+    playerName,
     playerLevel: 1,
     playerAttack: 5,
     playerHealth: PLAYER_MAX_HEALTH,
@@ -523,6 +560,8 @@ function createFreshGameState(mode, character) {
 
 function hideAllGameScreens() {
   screens.start.classList.add('hidden');
+  if (screens.cutscene) screens.cutscene.classList.add('hidden');
+  if (screens.nameEntry) screens.nameEntry.classList.add('hidden');
   screens.overworld.classList.add('hidden');
   screens.encounter.classList.add('hidden');
   screens.battle.classList.add('hidden');
@@ -631,11 +670,33 @@ function promptModeLaunch(mode) {
     showSaveChoiceDialog(mode);
     return;
   }
-  startNewGame(mode);
+  beginCutscene(mode);
 }
+
+function beginCutscene(mode) {
+  pendingCutsceneMode = mode;
+  hideSaveChoiceDialog();
+  screens.start.classList.add('hidden');
+  screens.cutscene.classList.remove('hidden');
+}
+
+function showNameEntryScreen() {
+  screens.cutscene.classList.add('hidden');
+  const input = document.getElementById('name-entry-input');
+  const error = document.getElementById('name-entry-error');
+  if (error) error.classList.add('hidden');
+  if (input) input.value = '';
+  screens.nameEntry.classList.remove('hidden');
+  if (input) input.focus();
+}
+
+let playerName = '';
+let pendingCutsceneMode = null;
 
 const screens = {
   start: document.getElementById('start-screen'),
+  cutscene: document.getElementById('cutscene-screen'),
+  nameEntry: document.getElementById('name-entry-screen'),
   overworld: document.getElementById('overworld-screen'),
   encounter: document.getElementById('battle-encounter-screen'),
   battle: document.getElementById('battle-screen'),
@@ -1383,12 +1444,17 @@ function stopOverworldAnimLoop() {
   }
 }
 
-function shouldAnimateKalaarOverworld() {
+function shouldAnimateOverworld() {
   return (
     !screens.overworld.classList.contains('hidden') &&
     !gameState.inBattle &&
     !gameState.kalaarDialogActive &&
-    !gameState.zoneTitleActive &&
+    !gameState.zoneTitleActive
+  );
+}
+
+function shouldTickBandihootWander() {
+  return (
     gameState.currentMap === MAP_IDS.KALAAR &&
     (!gameState.kalaarAlexHelpComplete || isBandihootActiveOnKalaar())
   );
@@ -1397,17 +1463,17 @@ function shouldAnimateKalaarOverworld() {
 let lastBandihootMoveTime = 0;
 
 function syncOverworldAnimLoop() {
-  if (!shouldAnimateKalaarOverworld()) {
+  if (!shouldAnimateOverworld()) {
     stopOverworldAnimLoop();
     return;
   }
   if (overworldAnimFrameId !== null) return;
   function tick() {
-    if (!shouldAnimateKalaarOverworld()) {
+    if (!shouldAnimateOverworld()) {
       stopOverworldAnimLoop();
       return;
     }
-    tickBandihootWander();
+    if (shouldTickBandihootWander()) tickBandihootWander();
     drawOverworldFrame();
     overworldAnimFrameId = requestAnimationFrame(tick);
   }
@@ -1440,18 +1506,114 @@ function drawOverworldFrame() {
     drawBandihootNpc(offsetX, offsetY);
   }
 
-  ctx.font = '24px Fredoka';
-  ctx.textAlign = 'center';
+  const tile = terrain[gameState.playerY][gameState.playerX];
+  const onWater = tile === 'river' || tile === 'gold-river';
+  const onMountain = tile === 'mountain' || tile === 'gold-mountain';
+  const px = offsetX + gameState.playerX * TILE_SIZE;
+  const py = offsetY + gameState.playerY * TILE_SIZE;
+  drawPlayerSprite(px, py, onWater, onMountain);
+}
+
+function drawPlayerSprite(px, py, onWater, onMountain) {
+  const wizardImg = playerWizardImages[gameState.playerCharacter] || playerWizardImages.boy;
+  const hasImage = wizardImg && wizardImg.complete && wizardImg.naturalWidth;
+  const sprites = PLAYER_SPRITES[gameState.playerCharacter] || PLAYER_SPRITES.boy;
   const onKalaar = gameState.currentMap === MAP_IDS.KALAAR;
   const onGolda = gameState.currentMap === MAP_IDS.GOLDA;
-  ctx.fillStyle = onKalaar ? '#ffcccc' : onGolda ? '#fff8e7' : '#2d1b4e';
-  const tile = terrain[gameState.playerY][gameState.playerX];
-  const sprites = PLAYER_SPRITES[gameState.playerCharacter] || PLAYER_SPRITES.boy;
-  let playerSprite = sprites.wizard;
-  if (tile === 'river' || tile === 'gold-river') playerSprite = sprites.boat;
-  else if (tile === 'mountain' || tile === 'gold-mountain') playerSprite = sprites.climb;
-  ctx.fillText(playerSprite, offsetX + gameState.playerX * TILE_SIZE + TILE_SIZE / 2,
-    offsetY + gameState.playerY * TILE_SIZE + TILE_SIZE - 4);
+  const fallbackColor = onKalaar ? '#ffcccc' : onGolda ? '#fff8e7' : '#2d1b4e';
+  const flip = gameState.playerFacing === 'left';
+  const now = Date.now();
+  const cx = px + TILE_SIZE / 2;
+  const baseY = py + TILE_SIZE;
+
+  const sinceStep = now - lastPlayerStepTime;
+  const walkBob = sinceStep < WALK_BOB_DURATION_MS
+    ? Math.sin((sinceStep / WALK_BOB_DURATION_MS) * Math.PI) * 3
+    : 0;
+
+  if (onWater) {
+    const rock = Math.sin((now / WATER_BOB_PERIOD_MS) * Math.PI * 2);
+    const bobY = rock * 2.5;
+    const tilt = rock * 0.09;
+    const hullY = baseY - 6 + bobY;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px + 4, baseY - 5 + bobY * 0.4);
+    ctx.quadraticCurveTo(cx, baseY - 9 + bobY * 0.4, px + TILE_SIZE - 4, baseY - 5 + bobY * 0.4);
+    ctx.stroke();
+
+    ctx.translate(cx, hullY);
+    ctx.rotate(tilt);
+    ctx.fillStyle = '#8b5a2b';
+    ctx.beginPath();
+    ctx.moveTo(-15, 0);
+    ctx.quadraticCurveTo(0, 9, 15, 0);
+    ctx.lineTo(12, -7);
+    ctx.lineTo(-12, -7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#5c3a1a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx, hullY - 9);
+    ctx.rotate(tilt);
+    if (flip) ctx.scale(-1, 1);
+    if (hasImage) {
+      const drawSize = TILE_SIZE * 1.15;
+      ctx.drawImage(wizardImg, -drawSize / 2, -drawSize + 6, drawSize, drawSize);
+    } else {
+      ctx.font = '22px Fredoka';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = fallbackColor;
+      ctx.fillText(sprites.boat, 0, 0);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (onMountain) {
+    const climb = Math.abs(Math.sin((now / MOUNTAIN_CLIMB_PERIOD_MS) * Math.PI * 2));
+    const bob = -climb * 3;
+    const lean = flip ? 0.18 : -0.18;
+    const backImg = playerWizardBackImages[gameState.playerCharacter] || playerWizardBackImages.boy;
+    const hasBackImage = backImg && backImg.complete && backImg.naturalWidth;
+
+    ctx.save();
+    ctx.translate(cx, baseY - TILE_SIZE * 0.32 + bob);
+    ctx.rotate(lean);
+    if (flip) ctx.scale(-1, 1);
+    if (hasBackImage || hasImage) {
+      const drawSize = TILE_SIZE * 1.3;
+      ctx.drawImage(hasBackImage ? backImg : wizardImg, -drawSize / 2, -drawSize + TILE_SIZE * 0.32, drawSize, drawSize);
+    } else {
+      ctx.font = '22px Fredoka';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = fallbackColor;
+      ctx.fillText(sprites.climb, 0, 0);
+    }
+    ctx.restore();
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(cx, baseY - walkBob);
+  if (flip) ctx.scale(-1, 1);
+  if (hasImage) {
+    const drawSize = TILE_SIZE * 1.35;
+    ctx.drawImage(wizardImg, -drawSize / 2, -drawSize, drawSize, drawSize);
+  } else {
+    ctx.font = '24px Fredoka';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = fallbackColor;
+    ctx.fillText(sprites.wizard, 0, -4);
+  }
+  ctx.restore();
 }
 
 function drawOverworld() {
@@ -1913,11 +2075,16 @@ function checkMapTransition(x, y) {
 function tryMoveOverworld(dx, dy) {
   if (gameState.inBattle || gameState.zoneTitleActive || gameState.kalaarDialogActive) return;
   if (dx === 0 && dy === 0) return;
+  gameState.playerFacing = dx < 0 ? 'left' : dx > 0 ? 'right' : dy < 0 ? 'up' : 'down';
   const nx = Math.max(0, Math.min(MAP_WIDTH - 1, gameState.playerX + dx));
   const ny = Math.max(0, Math.min(MAP_HEIGHT - 1, gameState.playerY + dy));
-  if (!isWalkable(nx, ny)) return;
+  if (!isWalkable(nx, ny)) {
+    drawOverworld();
+    return;
+  }
   gameState.playerX = nx;
   gameState.playerY = ny;
+  lastPlayerStepTime = Date.now();
   if (checkMapTransition(nx, ny)) return;
   if (tryKalaarAlexInteraction()) return;
   if (tryInterceptBandihoot()) return;
@@ -2521,6 +2688,13 @@ function runConfetti() {
 function showLevelUp(monster, newLevel, healAmount, onComplete) {
   document.getElementById('level-up-new-level').textContent = newLevel;
   document.getElementById('level-up-monster-name').textContent = monster.name;
+  const congratsEl = document.getElementById('level-up-congrats-msg');
+  if (congratsEl) {
+    const name = gameState.playerName;
+    congratsEl.textContent = name
+      ? `Congrats ${name}! You have won a battle! You are now level ${newLevel}.`
+      : `You have won a battle! You are now level ${newLevel}.`;
+  }
   const healTextEl = document.getElementById('level-up-heal-text');
   if (healTextEl) healTextEl.textContent = `Healed +${healAmount} HP!`;
   const levelUpHealthBar = document.getElementById('level-up-health-bar');
@@ -2873,7 +3047,7 @@ document.getElementById('save-continue-btn')?.addEventListener('click', () => {
   if (pendingLaunchMode != null) continueSavedGame(pendingLaunchMode);
 });
 document.getElementById('save-new-game-btn')?.addEventListener('click', () => {
-  if (pendingLaunchMode != null) startNewGame(pendingLaunchMode);
+  if (pendingLaunchMode != null) beginCutscene(pendingLaunchMode);
 });
 document.getElementById('save-cancel-btn')?.addEventListener('click', hideSaveChoiceDialog);
 document.getElementById('save-choice-dialog')?.addEventListener('click', e => {
@@ -2884,6 +3058,29 @@ MODE_LAUNCH_OPTIONS.forEach(({ elementId, mode }) => {
   if (btn) btn.onclick = () => promptModeLaunch(mode);
 });
 updateModeSaveBadges();
+
+document.getElementById('cutscene-continue-btn')?.addEventListener('click', () => showNameEntryScreen());
+
+const nameEntryInput = document.getElementById('name-entry-input');
+if (nameEntryInput) {
+  nameEntryInput.addEventListener('input', () => {
+    nameEntryInput.value = nameEntryInput.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+  });
+}
+
+document.getElementById('name-entry-form')?.addEventListener('submit', e => {
+  e.preventDefault();
+  const value = nameEntryInput ? nameEntryInput.value.trim() : '';
+  const error = document.getElementById('name-entry-error');
+  if (!value) {
+    if (error) error.classList.remove('hidden');
+    return;
+  }
+  if (error) error.classList.add('hidden');
+  playerName = value;
+  screens.nameEntry.classList.add('hidden');
+  startNewGame(pendingCutsceneMode);
+});
 
 const battleStarBtn = document.getElementById('battle-star-btn');
 if (battleStarBtn) {

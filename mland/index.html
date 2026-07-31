@@ -25,11 +25,11 @@
         <p class="character-label">Choose your wizard:</p>
         <div class="character-options">
           <button type="button" id="char-boy" class="character-btn selected" aria-pressed="true">
-            <span class="character-emoji">🧙</span>
+            <img class="character-portrait" src="assets/boy-wizard.png" alt="" width="48" height="48" />
             <span class="character-name">Boy</span>
           </button>
           <button type="button" id="char-girl" class="character-btn" aria-pressed="false">
-            <span class="character-emoji">🧙‍♀️</span>
+            <img class="character-portrait" src="assets/girl-wizard.png" alt="" width="48" height="48" />
             <span class="character-name">Girl</span>
           </button>
         </div>
@@ -81,6 +81,30 @@
           <span class="mode-sublabel">2–10 × 2–12</span>
         </button>
       </div>
+    </div>
+
+    <!-- Wizarding School Cutscene -->
+    <div id="cutscene-screen" class="hidden">
+      <div class="scroll-banner">
+        <div class="scroll-roll scroll-roll-top"></div>
+        <div class="scroll-paper">
+          <p class="scroll-line">Congrats! You have finished Wizarding School!</p>
+          <p class="scroll-line">But we still haven't caught your name...</p>
+          <p class="scroll-signature">Signed: The Wizarding Ministry</p>
+        </div>
+        <div class="scroll-roll scroll-roll-bottom"></div>
+      </div>
+      <button type="button" id="cutscene-continue-btn" class="cutscene-continue-btn">Tap to Continue</button>
+    </div>
+
+    <!-- Name Entry Screen -->
+    <div id="name-entry-screen" class="hidden">
+      <h2 class="name-entry-title">What is your name, young wizard?</h2>
+      <form id="name-entry-form" class="name-entry-form">
+        <input type="text" id="name-entry-input" class="name-entry-input" maxlength="16" pattern="[A-Za-z0-9]+" autocomplete="off" aria-label="Enter your name" placeholder="Enter your name" required />
+        <p id="name-entry-error" class="name-entry-error hidden">Letters and numbers only, up to 16 characters.</p>
+        <button type="submit" id="name-entry-submit-btn" class="name-entry-submit-btn">Continue</button>
+      </form>
     </div>
 
     <!-- Overworld Screen -->
@@ -246,6 +270,7 @@
       <div id="level-up-confetti"></div>
       <div class="level-up-content">
         <h2 class="level-up-title">Level Up!</h2>
+        <p id="level-up-congrats-msg" class="level-up-congrats-msg"></p>
         <p class="level-up-caught">Monster Caught!</p>
         <div class="level-up-monster">
           <canvas id="level-up-monster-canvas" width="96" height="96" aria-hidden="true"></canvas>
